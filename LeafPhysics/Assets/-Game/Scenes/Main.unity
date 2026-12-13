@@ -201,7 +201,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7a37440647d0f48478376484bf731899, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  instanceCount: 10000
+  instanceCount: 100000
   force: 500
   gravity: {x: 0, y: -9, z: 0}
   upForce: 0.5
@@ -210,13 +210,11 @@ MonoBehaviour:
   spawnHeight: 0.1
   groundHeight: 0.1
   positionRange: {x: -30, y: 30}
-  scaleRange: {x: 0.2, y: 0.3}
-  mesh: {fileID: -462981019419857548, guid: 733ae1cc67a045e44894e5707182a71a, type: 3}
+  scaleRange: {x: 1.25, y: 1.25}
+  mesh: {fileID: -2432090755550338912, guid: b1c18ec1ff642f3448b2eeddf94a6f96, type: 3}
   material: {fileID: 2100000, guid: e5b6aa14853230c448eaa17af06c5185, type: 2}
+  _castShadows: 1
   head: {fileID: 231153360}
-  colors:
-  - {r: 0, g: 0, b: 0, a: 0}
-  - {r: 1, g: 1, b: 1, a: 1}
 --- !u!4 &248313504
 Transform:
   m_ObjectHideFlags: 0

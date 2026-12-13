@@ -23,6 +23,7 @@ public class GPUInstancing : MonoBehaviour
     [SerializeField] private Vector2 scaleRange;
     [SerializeField] private Mesh mesh;
     [SerializeField] private Material material;
+    [SerializeField] bool _castShadows = true;
     [SerializeField] private Transform head;
     NativeArray<Vector3> _velocities;
     NativeArray<Matrix4x4> _matrices;
@@ -57,13 +58,14 @@ public class GPUInstancing : MonoBehaviour
         _velocityUtil.Update();
         UpdatePhysics();
 
+        ShadowCastingMode shadowMode = _castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
         int startIndex = 0;
         while (startIndex < _matrices.Length)
         {
             int batchCount = Mathf.Min(_matrices.Length - startIndex, MaxDrawBatchSize);
             NativeArray<Matrix4x4>.Copy(_matrices, startIndex, _drawBatch, 0, batchCount);
             Graphics.DrawMeshInstanced(mesh, 0, material, _drawBatch, batchCount, _materialProperties,
-                ShadowCastingMode.On);
+                shadowMode);
             startIndex += batchCount;
         }
     }
