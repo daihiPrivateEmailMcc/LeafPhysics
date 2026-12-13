@@ -35,7 +35,6 @@
   <Project Path="Unity.Collections.CodeGen.csproj" />
   <Project Path="Unity.Mathematics.Editor.csproj" />
   <Project Path="Unity.CollabProxy.Editor.csproj" />
-  <Project Path="UnityEditor.UI.Analytics.csproj" />
   <Project Path="Unity.Recorder.Base.csproj" />
   <Project Path="Assembly-CSharp-Editor.csproj" />
   <Project Path="Unity.Profiling.Core.csproj" />

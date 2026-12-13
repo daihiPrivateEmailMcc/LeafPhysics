@@ -9,6 +9,8 @@ using Random = UnityEngine.Random;
 
 public class GPUInstancing : MonoBehaviour
 {
+    const int MaxDrawBatchSize = 1023;
+
     [SerializeField] private int instanceCount;
     [SerializeField] private float force;
     [SerializeField] private Vector3 gravity;
@@ -22,80 +24,80 @@ public class GPUInstancing : MonoBehaviour
     [SerializeField] private Mesh mesh;
     [SerializeField] private Material material;
     [SerializeField] private Transform head;
-    private Vector3[][] velocities;
-    private Matrix4x4[][] matrices;
-    private VelocityUtil velocityUtil;
-    private MaterialPropertyBlock mpb;
+    NativeArray<Vector3> _velocities;
+    NativeArray<Matrix4x4> _matrices;
+    Matrix4x4[] _drawBatch;
+    VelocityUtil _velocityUtil;
+    MaterialPropertyBlock _materialProperties;
 
     void Start()
     {
-        mpb = new MaterialPropertyBlock();
-        velocityUtil = new VelocityUtil(head);
+        _materialProperties = new MaterialPropertyBlock();
+        _velocityUtil = new VelocityUtil(head);
 
-        velocities = new Vector3[instanceCount / 1023 + 1][];
-        matrices = new Matrix4x4[instanceCount / 1023 + 1][];
+        int count = Mathf.Max(0, instanceCount);
+        _velocities = new NativeArray<Vector3>(count, Allocator.Persistent);
+        _matrices = new NativeArray<Matrix4x4>(count, Allocator.Persistent);
+        _drawBatch = new Matrix4x4[Mathf.Min(count, MaxDrawBatchSize)];
 
-        for (int i = 0; i < instanceCount / 1023 + 1; i++)
+        for (int index = 0; index < count; index++)
         {
-            matrices[i] = new Matrix4x4[1023];
-            velocities[i] = new Vector3[1023];
-            for (int j = 0; j < 1023; j++)
-            {
-                var newPos = new Vector3(Random.Range(-positionRange.x, positionRange.x), spawnHeight,
-                    Random.Range(-positionRange.y, positionRange.y));
-                var randomRotate = new Vector3(0, Random.Range(-360, 360), 0);
-                var scale = Random.Range(scaleRange.x, scaleRange.y);
-                var randomScale = Vector3.one * scale;
-                matrices[i][j] = Matrix4x4.TRS(newPos, Quaternion.Euler(randomRotate), randomScale);
-                velocities[i][j] = Vector3.zero;
-            }
+            var position = new Vector3(Random.Range(-positionRange.x, positionRange.x), spawnHeight,
+                Random.Range(-positionRange.y, positionRange.y));
+            var rotation = Quaternion.Euler(0, Random.Range(-360, 360), 0);
+            var scale = Vector3.one * Random.Range(scaleRange.x, scaleRange.y);
+            _matrices[index] = Matrix4x4.TRS(position, rotation, scale);
         }
     }
 
-    private void Update()
+    void Update()
     {
-        velocityUtil.Update();
-        CalcuateMatricesJobs();
+        if (_matrices.Length == 0) return;
 
-        foreach (Matrix4x4[] batch in matrices)
+        _velocityUtil.Update();
+        UpdatePhysics();
+
+        int startIndex = 0;
+        while (startIndex < _matrices.Length)
         {
-            Graphics.DrawMeshInstanced(mesh, 0, material, batch, 1023, mpb, ShadowCastingMode.On);
+            int batchCount = Mathf.Min(_matrices.Length - startIndex, MaxDrawBatchSize);
+            NativeArray<Matrix4x4>.Copy(_matrices, startIndex, _drawBatch, 0, batchCount);
+            Graphics.DrawMeshInstanced(mesh, 0, material, _drawBatch, batchCount, _materialProperties,
+                ShadowCastingMode.On);
+            startIndex += batchCount;
         }
     }
 
-    private void CalcuateMatricesJobs()
+    void UpdatePhysics()
     {
-        for (int i = 0; i < instanceCount / 1023 + 1; i++)
+        var job = new PhysicsJob
         {
-            var matricesChunk = this.matrices[i];
-            var velocitiesChunk = this.velocities[i];
+            deltaTime = Time.deltaTime,
+            force = force,
+            friction = friction,
+            groundHeight = groundHeight,
+            headPosition = head.position,
+            radius = radius,
+            speed = _velocityUtil.speed,
+            upForce = upForce,
+            baseSeed = 1,
+            velocities = _velocities,
+            matrices = _matrices,
+            gravity = gravity
+        }.Schedule(_matrices.Length, 64);
+        job.Complete();
+    }
 
-            var matrices = new NativeArray<Matrix4x4>(matricesChunk, Allocator.TempJob);
-            var velocities = new NativeArray<Vector3>(velocitiesChunk, Allocator.TempJob);
+    void OnDestroy()
+    {
+        if (_matrices.IsCreated)
+        {
+            _matrices.Dispose();
+        }
 
-            var job = new PhysicsJob()
-            {
-                deltaTime = Time.deltaTime,
-                force = force,
-                friction = friction,
-                groundHeight = groundHeight,
-                headPosition = head.position,
-                radius = radius,
-                speed = velocityUtil.speed,
-                upForce = upForce,
-                baseSeed = i + 1,
-                velocities = velocities,
-                matrices = matrices,
-                gravity = gravity
-            }.Schedule(matrices.Length, 64);
-
-            job.Complete();
-
-            NativeArray<Matrix4x4>.Copy(matrices, this.matrices[i]);
-            NativeArray<Vector3>.Copy(velocities, this.velocities[i]);
-
-            matrices.Dispose();
-            velocities.Dispose();
+        if (_velocities.IsCreated)
+        {
+            _velocities.Dispose();
         }
     }
 
@@ -124,12 +126,10 @@ public class GPUInstancing : MonoBehaviour
         {
             if (useSingleMatrix && index >= matrices.Length) return;
 
-            var seed = baseSeed + index;
-            var rnd = new Unity.Mathematics.Random((uint)seed);
-
             matrices[index].Decompose(out Vector3 pos, out Quaternion rot, out Vector3 scale);
-            velocities[index] -= gravity * deltaTime;
-            velocities[index] -= (velocities[index]) * deltaTime;
+            Vector3 velocity = velocities[index];
+            velocity += gravity * deltaTime;
+            velocity -= velocity * deltaTime;
             var dist = Vector3.Distance(headPosition, pos);
 
             if (dist < radius)
@@ -139,25 +139,31 @@ public class GPUInstancing : MonoBehaviour
                 dir.y -= upForce;
                 if (speed > 0.5f)
                 {
-                    velocities[index] += dir * (deltaTime * force * t * Mathf.Clamp01(speed));
+                    velocity -= dir * (deltaTime * force * t * Mathf.Clamp01(speed));
                 }
             }
 
-            if (velocities[index].magnitude > 1f)
+            float nextHeight = pos.y + velocity.y * deltaTime;
+            if (nextHeight <= groundHeight)
             {
+                // 接地したフレームで全方向の移動を止める。
+                nextHeight = groundHeight;
+                velocity = Vector3.zero;
+            }
+            else if (velocity.sqrMagnitude > 1f)
+            {
+                // 配列を統合する前と同じ乱数シードを各インスタンスに割り当てる。
+                var seed = baseSeed + index / MaxDrawBatchSize + index % MaxDrawBatchSize;
+                var rnd = new Unity.Mathematics.Random((uint)seed);
                 quaternion q = new quaternion(rnd.NextFloat(-1, 1), rnd.NextFloat(-1, 1), rnd.NextFloat(-1, 1), 0);
                 q = quaternion.Euler(rnd.NextFloat3(-360, 360));
                 rot = math.slerp(rot, q, 0.75f);
             }
 
-            if (pos.y < groundHeight)
-            {
-                pos.y = groundHeight;
-                velocities[index] = Vector3.MoveTowards(velocities[index], Vector3.zero, friction);
-            }
-
-            velocities[index] += deltaTime * Vector3.one;
-            pos -= velocities[index] * deltaTime;
+            pos.x += velocity.x * deltaTime;
+            pos.y = nextHeight;
+            pos.z += velocity.z * deltaTime;
+            velocities[index] = velocity;
 
             matrices[index] = float4x4.TRS(pos, rot, scale);
         }
